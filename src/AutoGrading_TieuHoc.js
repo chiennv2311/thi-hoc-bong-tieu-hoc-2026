@@ -1,6 +1,11 @@
 /**
  * ============================================================================
- * HỆ THỐNG TỰ ĐỘNG CHẤM BÀI & NHẬN XÉT ĐẦU VÀO TIỂU HỌC TÂN THỜI ĐẠI (BẢN V3.4)
+ * HỆ THỐNG TỰ ĐỘNG CHẤM BÀI & NHẬN XÉT ĐẦU VÀO TIỂU HỌC TÂN THỜI ĐẠI (BẢN V3.5)
+ * - [V3.5] Không còn vỡ cả lô chấm khi Google Sheet chặn ghi bởi Data Validation:
+ *     + Tự dọn Data Validation kiểu SỐ bị đặt nhầm trên các cột nhận xét (NX ...)
+ *     + Ghi lại từng ô & tự gỡ rule sai ở đúng ô bị chặn nếu ghi cả dòng thất bại
+ *     + Tự khớp 'Không đạt' với đúng lựa chọn trong dropdown cột 'Kết quả' (Chưa đạt)
+ *     + Kẹp điểm về đúng thang (0-10 hoặc 0-100), chấp nhận cả dấu phẩy thập phân
  * - Đã tích hợp GCS Bucket 'ttd-grading-temp-2026' để đọc PDF nặng tới 50MB
  * - Tự động giảm dung lượng ảnh chụp rời (JPG/PNG) qua Drive Thumbnail (sz=w1600)
  * - Chấm song song 3 HỌC SINH CÙNG LÚC qua UrlFetchApp.fetchAll()
@@ -264,6 +269,10 @@ function processGradeSheet_(sheet, rubricTextMap, startTime, onlyTargetSbd) {
   }
 
   const studentFolderMap = buildStudentFolderMap_(gradeFolder);
+
+  // Dọn trước các Data Validation đặt nhầm (kiểu số) trên cột nhận xét -> tránh lỗi khi ghi
+  prepareSheetForGrading_(sheet, colMap, isHS2021, data.length);
+
   const batchSize = GRADING_CONFIG.BATCH_SIZE || 3;
   let processedCount = 0;
 
@@ -287,7 +296,11 @@ function processGradeSheet_(sheet, rubricTextMap, startTime, onlyTargetSbd) {
       isHS2021
     );
 
-    SpreadsheetApp.flush();
+    try {
+      SpreadsheetApp.flush();
+    } catch (e) {
+      Logger.log(`⚠️ [${gradeName}] Lỗi khi đẩy dữ liệu xuống Sheet (đã ghi lại từng ô ở bước trước): ${e.message}`);
+    }
   }
 
   return processedCount;
@@ -327,7 +340,7 @@ function gradeBatchOfStudentsParallel_(sheet, batchItems, colMap, studentFolderM
     try {
       const studentFolder = studentFolderMap[normalizeSbd_(item.sbd)];
       if (!studentFolder) {
-        sheet.getRange(item.rowNumber, idxUpload + 1).setValue('Không tìm thấy thư mục HS trên Drive');
+        setCellSafely_(sheet, item.rowNumber, idxUpload, 'Không tìm thấy thư mục HS trên Drive');
         continue;
       }
 
@@ -357,7 +370,7 @@ function gradeBatchOfStudentsParallel_(sheet, batchItems, colMap, studentFolderM
       }
 
       if (studentReqs.length === 0) {
-        sheet.getRange(item.rowNumber, idxUpload + 1).setValue('Thư mục HS không có ảnh/PDF bài thi');
+        setCellSafely_(sheet, item.rowNumber, idxUpload, 'Thư mục HS không có ảnh/PDF bài thi');
         continue;
       }
 
@@ -482,17 +495,17 @@ function gradeBatchOfStudentsParallel_(sheet, batchItems, colMap, studentFolderM
     const rowNumber = state.item.rowNumber;
 
     if (state.error) {
-      sheet.getRange(rowNumber, idxUpload + 1).setValue('Lỗi AI: ' + state.error.substring(0, 120));
+      setCellSafely_(sheet, rowNumber, idxUpload, 'Lỗi AI: ' + state.error.substring(0, 120));
       continue;
     }
 
     if (state.sbdMismatchMsg) {
-      sheet.getRange(rowNumber, idxUpload + 1).setValue(state.sbdMismatchMsg);
+      setCellSafely_(sheet, rowNumber, idxUpload, state.sbdMismatchMsg);
       continue;
     }
 
     const overallDecision = decideOverallPassFailJS_(isHS2021, state.results);
-    writeStudentResultsToSheet_(sheet, rowNumber, colMap, isHS2021, state.results, overallDecision);
+    writeStudentResultsToSheet_(sheet, rowNumber, colMap, isHS2021, state.results, overallDecision, 'AI đã chấm');
 
     const sbdCell = sheet.getRange(rowNumber, idxSbd + 1);
     if (overallDecision === 'Đạt') {
@@ -505,7 +518,6 @@ function gradeBatchOfStudentsParallel_(sheet, batchItems, colMap, studentFolderM
              .setFontWeight('bold');
     }
 
-    sheet.getRange(rowNumber, idxUpload + 1).setValue('AI đã chấm');
     Logger.log(`✅ Hoàn tất SBD ${state.item.sbd} -> Kết quả: ${overallDecision}`);
     successCount++;
   }
@@ -517,10 +529,16 @@ function gradeBatchOfStudentsParallel_(sheet, batchItems, colMap, studentFolderM
  * Chốt chặn chuẩn hóa thang điểm phòng trường hợp AI quên quy đổi từ /40 về /10
  */
 function normalizeScoreByScale_(rawScore, isHS2021, subjectKey) {
-  if (rawScore === null || rawScore === undefined || rawScore === '' || isNaN(Number(rawScore))) {
+  if (rawScore === null || rawScore === undefined || rawScore === '') return rawScore;
+
+  // Chấp nhận cả chuỗi dùng dấu phẩy thập phân kiểu VN (vd "8,75")
+  const parsed = Number(String(rawScore).trim().replace(',', '.'));
+  if (isNaN(parsed)) {
+    Logger.log(`   ⚠️ [${subjectKey}] AI trả về điểm không đọc được: "${rawScore}" -> giữ nguyên, sẽ không ghi vào Sheet.`);
     return rawScore;
   }
-  let val = Number(rawScore);
+
+  let val = parsed;
 
   if (isHS2021) {
     if (val > 10 && val <= 40) {
@@ -528,9 +546,11 @@ function normalizeScoreByScale_(rawScore, isHS2021, subjectKey) {
     } else if (val > 40 && val <= 100) {
       val = Math.round((val / 10) * 100) / 100;
     }
+    val = Math.max(0, Math.min(10, val));
     return Math.round(val * 100) / 100;
   }
 
+  val = Math.max(0, Math.min(100, val));
   return Math.round(val);
 }
 
@@ -772,20 +792,23 @@ function decideOverallPassFailJS_(isHS2021, results) {
  * GHI KẾT QUẢ VÀO GOOGLE SHEET
  * ============================================================================
  */
-function writeStudentResultsToSheet_(sheet, rowNumber, colMap, isHS2021, results, overallDecision) {
+function writeStudentResultsToSheet_(sheet, rowNumber, colMap, isHS2021, results, overallDecision, uploadStatusValue) {
+  const writes = [];
+
   const setVal = (candidates, value) => {
     if (value === undefined || value === null || value === '') return;
     const idx = findColIdx_(colMap, candidates);
     if (idx !== undefined) {
-      sheet.getRange(rowNumber, idx + 1).setValue(value);
+      writes.push({ col: idx, value: value, label: candidates[0] });
     } else {
       Logger.log(`   ⚠️ KHÔNG TÌM THẤY CỘT: ${candidates.join(' / ')}`);
     }
   };
 
   const formatScore = (score) => {
-    if (score === null || score === undefined || score === '') return '';
-    return isHS2021 ? Number(score) : (Number(score) + '%');
+    const val = clampScoreForSheet_(score, isHS2021);
+    if (val === null) return '';
+    return isHS2021 ? val : (val + '%');
   };
 
   if (results.TOAN) {
@@ -810,7 +833,179 @@ function writeStudentResultsToSheet_(sheet, rowNumber, colMap, isHS2021, results
     }
   }
 
-  setVal(['ket qua'], overallDecision);
+  // Khớp đúng lựa chọn trong dropdown cột "Kết quả" (vd: 'Không đạt' -> 'Chưa đạt')
+  const idxKetQua = findColIdx_(colMap, ['ket qua']);
+  setVal(['ket qua'], resolveResultLabel_(sheet, rowNumber, idxKetQua, overallDecision));
+
+  // Ghi trạng thái upload cuối cùng, cùng 1 lô với kết quả
+  if (uploadStatusValue) setVal(['gv hoan thanh upload bai thi'], uploadStatusValue);
+
+  writeRowCellsSafely_(sheet, rowNumber, writes);
+}
+
+/**
+ * ============================================================================
+ * LỚP GHI AN TOÀN: KHÔNG ĐỂ MỘT Ô DATA VALIDATION SAI LÀM HỎNG CẢ LÔ CHẤM
+ * ============================================================================
+ */
+
+/** Kẹp điểm về đúng thang của khối (0-10 cho HS 2021, 0-100 cho Khối 1-4). */
+function clampScoreForSheet_(rawScore, isHS2021) {
+  if (rawScore === null || rawScore === undefined || rawScore === '') return null;
+
+  let val = Number(String(rawScore).trim().replace(',', '.'));
+  if (isNaN(val)) {
+    Logger.log(`   ⚠️ Điểm không hợp lệ ("${rawScore}") -> bỏ qua, không ghi vào Sheet.`);
+    return null;
+  }
+
+  const maxScore = isHS2021 ? 10 : 100;
+  if (val < 0) val = 0;
+  if (val > maxScore) {
+    Logger.log(`   ⚠️ Điểm ${val} vượt thang ${maxScore} -> đã kẹp về ${maxScore}.`);
+    val = maxScore;
+  }
+  return isHS2021 ? Math.round(val * 100) / 100 : Math.round(val);
+}
+
+/**
+ * Dọn Data Validation kiểu SỐ bị đặt nhầm trên các cột nhận xét.
+ * (Nguyên nhân lỗi "Nhập số từ 0 đến 10, cho phép số lẻ" khi ghi đoạn nhận xét dài.)
+ */
+function prepareSheetForGrading_(sheet, colMap, isHS2021, totalRows) {
+  if (!totalRows || totalRows < 2) return;
+
+  const commentColumns = isHS2021
+    ? [
+        ['nx toan', 'nhan xet toan'],
+        ['nx tieng viet', 'nhan xet tieng viet'],
+        ['nx tieng anh', 'nhan xet tieng anh'],
+        ['nx giao tiep'],
+        ['nx van dong'],
+        ['nx ky nang hop tac', 'nx ki nang hop tac'],
+      ]
+    : [
+        ['nx toan', 'nhan xet toan'],
+        ['nx tieng viet', 'nhan xet tieng viet'],
+        ['nx tieng anh', 'nhan xet tieng anh'],
+        ['nx ki nang giao tiep', 'nx ky nang giao tiep'],
+      ];
+
+  const numericTypes = [
+    SpreadsheetApp.DataValidationCriteria.NUMBER_BETWEEN,
+    SpreadsheetApp.DataValidationCriteria.NUMBER_NOT_BETWEEN,
+    SpreadsheetApp.DataValidationCriteria.NUMBER_EQUAL_TO,
+    SpreadsheetApp.DataValidationCriteria.NUMBER_NOT_EQUAL_TO,
+    SpreadsheetApp.DataValidationCriteria.NUMBER_GREATER_THAN,
+    SpreadsheetApp.DataValidationCriteria.NUMBER_GREATER_THAN_OR_EQUAL_TO,
+    SpreadsheetApp.DataValidationCriteria.NUMBER_LESS_THAN,
+    SpreadsheetApp.DataValidationCriteria.NUMBER_LESS_THAN_OR_EQUAL_TO,
+  ];
+
+  const handled = {};
+  for (const candidates of commentColumns) {
+    const idx = findColIdx_(colMap, candidates);
+    if (idx === undefined || handled[idx]) continue;
+    handled[idx] = true;
+
+    try {
+      const colRange = sheet.getRange(2, idx + 1, totalRows - 1, 1);
+      const rules = colRange.getDataValidations();
+      let cleaned = 0;
+
+      for (let r = 0; r < rules.length; r++) {
+        const rule = rules[r][0];
+        if (!rule) continue;
+        if (numericTypes.indexOf(rule.getCriteriaType()) === -1) continue;
+        sheet.getRange(r + 2, idx + 1).clearDataValidations();
+        cleaned++;
+      }
+
+      if (cleaned > 0) {
+        Logger.log(`   🧹 [${sheet.getName()}] Đã gỡ ${cleaned} Data Validation kiểu SỐ đặt nhầm trên cột nhận xét "${candidates[0]}".`);
+      }
+    } catch (e) {
+      Logger.log(`   ⚠️ Không kiểm tra được Data Validation cột "${candidates[0]}": ${e.message}`);
+    }
+  }
+}
+
+/** Đổi 'Đạt' / 'Không đạt' sang đúng lựa chọn có trong dropdown của cột "Kết quả". */
+function resolveResultLabel_(sheet, rowNumber, colIdx, decision) {
+  if (colIdx === undefined || !decision) return decision;
+
+  try {
+    const rule = sheet.getRange(rowNumber, colIdx + 1).getDataValidation();
+    if (!rule) return decision;
+    if (rule.getCriteriaType() !== SpreadsheetApp.DataValidationCriteria.VALUE_IN_LIST) return decision;
+
+    const options = (rule.getCriteriaValues()[0] || []).map(o => String(o));
+    if (options.length === 0) return decision;
+
+    const target = normalizeText_(decision);
+    const exact = options.filter(o => normalizeText_(o) === target)[0];
+    if (exact) return exact;
+
+    const isFail = target.indexOf('khong dat') !== -1 || target.indexOf('chua dat') !== -1;
+    const matched = isFail
+      ? options.filter(o => {
+          const n = normalizeText_(o);
+          return n.indexOf('chua dat') !== -1 || n.indexOf('khong dat') !== -1;
+        })[0]
+      : options.filter(o => normalizeText_(o) === 'dat')[0];
+
+    if (matched) {
+      Logger.log(`   🔁 Dòng ${rowNumber}: đổi kết quả "${decision}" -> "${matched}" cho khớp dropdown cột "Kết quả".`);
+      return matched;
+    }
+  } catch (e) {
+    Logger.log(`   ⚠️ Không đọc được dropdown cột "Kết quả": ${e.message}`);
+  }
+
+  return decision;
+}
+
+/**
+ * Ghi 1 lô ô trên cùng 1 dòng. Ghi nhanh trước; nếu Data Validation chặn thì
+ * ghi lại từng ô và tự gỡ rule sai ở đúng ô bị chặn (có ghi log rõ ràng).
+ */
+function writeRowCellsSafely_(sheet, rowNumber, writes) {
+  if (!writes || writes.length === 0) return;
+
+  writes.forEach(w => sheet.getRange(rowNumber, w.col + 1).setValue(w.value));
+  try {
+    SpreadsheetApp.flush();
+    return;
+  } catch (e) {
+    Logger.log(`   ⚠️ Dòng ${rowNumber}: ghi nhanh bị Data Validation chặn (${e.message}). Chuyển sang ghi từng ô.`);
+  }
+
+  try { SpreadsheetApp.flush(); } catch (eDrain) {}
+
+  for (const w of writes) {
+    const range = sheet.getRange(rowNumber, w.col + 1);
+    try {
+      range.setValue(w.value);
+      SpreadsheetApp.flush();
+    } catch (err) {
+      try { SpreadsheetApp.flush(); } catch (eDrain2) {}
+      try {
+        range.clearDataValidations();
+        range.setValue(w.value);
+        SpreadsheetApp.flush();
+        Logger.log(`   🧹 Đã gỡ Data Validation sai ở ô ${range.getA1Notation()} ("${w.label}") để ghi được kết quả.`);
+      } catch (err2) {
+        try { SpreadsheetApp.flush(); } catch (eDrain3) {}
+        Logger.log(`   ❌ Không ghi được ô ${range.getA1Notation()} ("${w.label}"): ${err2.message}`);
+      }
+    }
+  }
+}
+
+/** Ghi 1 ô trạng thái, tự gỡ Data Validation sai nếu bị chặn. */
+function setCellSafely_(sheet, rowNumber, colIdx, value) {
+  if (colIdx === undefined || colIdx === null) return;
+  writeRowCellsSafely_(sheet, rowNumber, [{ col: colIdx, value: value, label: 'trạng thái' }]);
 }
 
 /**
