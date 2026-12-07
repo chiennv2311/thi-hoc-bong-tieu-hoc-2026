@@ -114,7 +114,7 @@ function hbThemMenuHocBong_(ui) {
   u.createMenu('🎓 Gửi email thông báo học bổng')
     .addItem('1. Sinh nội dung email (chỉ các ô đang trống)', 'hbSinhNoiDungTatCa')
     .addItem('2. Sinh lại nội dung email (ghi đè ô đã có)', 'hbSinhNoiDungGhiDe')
-    .addItem('2b. Cập nhật câu phạm vi áp dụng + hạn giữ chỗ (giữ nguyên sửa tay)', 'hbCapNhatCauChuan')
+    .addItem('2b. Cập nhật các câu chuẩn (giữ nguyên phần sửa tay khác)', 'hbCapNhatCauChuan')
     .addSeparator()
     .addItem('2c. Sinh phiếu PDF thông báo học bổng (ô chưa có link)', 'hbSinhPdfTatCa')
     .addItem('2d. Sinh THỬ 1 phiếu PDF để kiểm tra (không ghi vào sheet)', 'hbSinhThuPdf1Dong')
@@ -546,7 +546,7 @@ function hbTaoHtmlPhieuHocBong_(info, bgUri, stampUri) {
 
           '<div class="deadline">Để giữ suất học bổng, Quý Phụ huynh vui lòng xác nhận nhập học và hoàn thành phí giữ chỗ' +
             (C.PHI_GIU_CHO ? ' (' + hbEsc_(C.PHI_GIU_CHO) + ')' : '') +
-            ' trước <strong>' + hbEsc_(C.HAN_XAC_NHAN) + '</strong>. Quá thời hạn trên, nhà trường sẽ xét lại để trao cơ hội học bổng cho học sinh khác.</div>' +
+            ' trước <strong>' + hbEsc_(C.HAN_XAC_NHAN) + '</strong>. ' + hbEsc_(hbCauQuaHan_()) + '</div>' +
 
           '<p class="congrats">Chúc mừng con ' + hbEsc_(info.tenHS) + ' và gia đình! Trường Tiểu học Tân Thời Đại rất mong chờ được đồng hành cùng con trên hành trình học tập phía trước.</p>' +
 
@@ -874,7 +874,7 @@ function hbTaoNoiDungText_(info) {
   dong.push(hbCauHanGiuCho_());
   dong.push('');
 
-  dong.push('Quá thời hạn trên, nhà trường rất tiếc chưa thể tiếp tục bảo lưu suất học bổng của con để dành cơ hội cho các học sinh khác.');
+  dong.push(hbCauQuaHan_());
   dong.push('');
 
   dong.push('Để được hướng dẫn chi tiết về thủ tục ghi danh và hình thức đóng phí giữ chỗ, Quý Phụ huynh vui lòng liên hệ nhà trường qua Hotline/Zalo ' +
@@ -929,6 +929,16 @@ function hbCauHanGiuCho_() {
   return cau + ' trước ' + C.HAN_XAC_NHAN + '.';
 }
 
+/** CÂU HẬU QUẢ QUÁ HẠN – dùng chung cho cả email và phiếu PDF */
+function hbCauQuaHan_() {
+  return 'Quá thời hạn trên, nhà trường sẽ xét lại để trao cơ hội nhận học bổng cho học sinh khác.';
+}
+
+/** Dòng nội dung có phải là câu hậu quả quá hạn không? */
+function hbLaDongQuaHan_(d) {
+  return String(d || '').trim().indexOf('Quá thời hạn trên') === 0;
+}
+
 /** Dòng nội dung có phải là câu hạn giữ chỗ không? (chấp nhận cả các bản đã sửa tay) */
 function hbLaDongHanGiuCho_(d) {
   const t = String(d || '').trim();
@@ -938,9 +948,10 @@ function hbLaDongHanGiuCho_(d) {
 }
 
 /**
- * CẬP NHẬT TẠI CHỖ 2 câu chuẩn trong nội dung ĐÃ SINH:
+ * CẬP NHẬT TẠI CHỖ 3 câu chuẩn trong nội dung ĐÃ SINH:
  *   - câu phạm vi áp dụng học bổng (theo từng khối)
  *   - câu hạn xác nhận & đóng phí giữ chỗ (mốc cố định)
+ *   - câu hậu quả quá hạn
  * GIỮ NGUYÊN mọi chỉnh sửa tay khác trong ô "Nội dung email học bổng".
  * Bỏ qua các dòng đã "Đã gửi".
  */
@@ -967,10 +978,12 @@ function hbCapNhatCauChuan() {
 
         const cauApDung = hbCauApDungHocBong_(info);
         const cauHan = hbCauHanGiuCho_();
+        const cauQuaHan = hbCauQuaHan_();
         const dong = info.noiDung.split('\n');
         let doi = false;
         let thayApDung = false;
         let thayHan = false;
+        let thayQuaHan = false;
 
         for (let k = 0; k < dong.length; k++) {
           const d = dong[k].trim();
@@ -980,19 +993,26 @@ function hbCapNhatCauChuan() {
             if (d !== cauApDung) { dong[k] = cauApDung; doi = true; }
             continue;
           }
+          if (!thayQuaHan && hbLaDongQuaHan_(d)) {
+            thayQuaHan = true;
+            if (d !== cauQuaHan) { dong[k] = cauQuaHan; doi = true; }
+            continue;
+          }
           if (!thayHan && hbLaDongHanGiuCho_(d)) {
             thayHan = true;
             if (d !== cauHan) { dong[k] = cauHan; doi = true; }
           }
         }
 
-        if (!thayApDung || !thayHan) {
-          console.log(cfg.name + ' dòng ' + rowIndex + ': không tìm thấy ' +
-            (!thayApDung ? 'câu phạm vi áp dụng' : '') + (!thayApDung && !thayHan ? ' và ' : '') +
-            (!thayHan ? 'câu hạn giữ chỗ' : '') + ' → cần kiểm tra tay.');
+        if (!thayApDung || !thayHan || !thayQuaHan) {
+          const thieu = [];
+          if (!thayApDung) thieu.push('câu phạm vi áp dụng');
+          if (!thayHan) thieu.push('câu hạn giữ chỗ');
+          if (!thayQuaHan) thieu.push('câu hậu quả quá hạn');
+          console.log(cfg.name + ' dòng ' + rowIndex + ': không tìm thấy ' + thieu.join(', ') + ' → cần kiểm tra tay.');
           khongThay++;
         }
-        if (!doi) { if (thayApDung && thayHan) giuNguyen++; continue; }
+        if (!doi) { if (thayApDung && thayHan && thayQuaHan) giuNguyen++; continue; }
 
         sheet.getRange(rowIndex, ctx.idxNoiDung + 1).setValue(dong.join('\n'));
         suaOk++;
@@ -1000,7 +1020,7 @@ function hbCapNhatCauChuan() {
     });
 
     if (suaOk > 0) SpreadsheetApp.flush();
-    const msg = 'Cập nhật câu chuẩn (phạm vi áp dụng + hạn giữ chỗ): đã sửa ' + suaOk + ' dòng, ' +
+    const msg = 'Cập nhật câu chuẩn (phạm vi áp dụng + hạn giữ chỗ + hậu quả quá hạn): đã sửa ' + suaOk + ' dòng, ' +
       giuNguyen + ' dòng vốn đã đúng, bỏ qua ' + daGui + ' dòng đã gửi, ' +
       khongThay + ' dòng thiếu câu cần sửa (xem Log để xử lý tay).';
     console.log(msg);
