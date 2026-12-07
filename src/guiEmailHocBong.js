@@ -142,6 +142,42 @@ function hbThemMenuHocBong_(ui) {
  * ============================================================================
  */
 
+/**
+ * CÁCH NHANH NHẤT khi menu chưa hiện: chọn hàm này trong trình soạn thảo rồi bấm Chạy.
+ * Script gắn trong chính file Sheet nên menu sẽ xuất hiện ngay trên file đang mở
+ * (không cần F5). Nếu có lỗi, lỗi được in rõ ra Nhật ký thực thi.
+ */
+function hbTaoMenuNgay() {
+  let ui;
+  try {
+    ui = SpreadsheetApp.getUi();
+  } catch (e) {
+    const loi = 'Không lấy được giao diện Sheet (script có thể KHÔNG gắn trong file Sheet). ' +
+      'Chạy hbKiemTraLienKet() để xem chi tiết. Lỗi gốc: ' + e;
+    console.error(loi);
+    throw new Error(loi);
+  }
+
+  // Menu chấm thi AI (khai báo trong AutoGrading_TieuHoc.gs) – nếu lỗi vẫn dựng tiếp menu học bổng
+  let loiChamThi = '';
+  try {
+    if (typeof onOpen === 'function') {
+      onOpen();
+      console.log('Đã dựng xong toàn bộ menu qua onOpen().');
+      hbThongBao_('Đã tạo menu. Nếu chưa thấy, mở lại (F5) file Sheet.');
+      return;
+    }
+    loiChamThi = 'Không tìm thấy hàm onOpen() trong project.';
+  } catch (e) {
+    loiChamThi = String(e);
+    console.error('Lỗi khi chạy onOpen(): ' + e);
+  }
+
+  hbThemMenuHocBong_(ui);
+  console.log('Đã tạo menu học bổng. ' + (loiChamThi ? 'Lưu ý menu chấm thi AI lỗi: ' + loiChamThi : ''));
+  hbThongBao_('Đã tạo menu học bổng. Nếu chưa thấy, mở lại (F5) file Sheet.');
+}
+
 /** CHẠY TRƯỚC: xem script có gắn trong file Sheet nào không + đang có trigger gì */
 function hbKiemTraLienKet() {
   let ten = '(không có – đây là script ĐỘC LẬP, onOpen thường sẽ KHÔNG tự chạy)';
