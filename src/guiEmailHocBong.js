@@ -32,13 +32,15 @@ const HB_CONFIG = {
   SPREADSHEET_ID: '12oGOrU2T-iIE_asW_dfRWctKdhAturic9ffZvfy1CRw',
   HEADER_ROW: 1,
 
-  // Danh sách sheet khối + năm học áp dụng học bổng của từng nhóm
+  // Danh sách sheet khối + phạm vi áp dụng học bổng của từng nhóm.
+  //   apDung = 'nam_dau'      -> chỉ áp dụng học phí NĂM HỌC ĐẦU TIÊN (HS 2021)
+  //   apDung = 'ca_qua_trinh' -> áp dụng học phí SUỐT QUÁ TRÌNH học tại trường (Khối 1-4)
   SHEETS: [
-    { name: 'HS 2021', namHoc: '2027 – 2028' }, // mẫu giáo lớn, thi tuyển sinh vào lớp 1
-    { name: 'Khối 1', namHoc: '2026 – 2027' },  // khối 1-4: chuyển ngang
-    { name: 'Khối 2', namHoc: '2026 – 2027' },
-    { name: 'Khối 3', namHoc: '2026 – 2027' },
-    { name: 'Khối 4', namHoc: '2026 – 2027' }
+    { name: 'HS 2021', namHoc: '2027 – 2028', apDung: 'nam_dau' },      // mẫu giáo lớn, tuyển sinh vào lớp 1
+    { name: 'Khối 1', namHoc: '2026 – 2027', apDung: 'ca_qua_trinh' },  // khối 1-4: chuyển ngang
+    { name: 'Khối 2', namHoc: '2026 – 2027', apDung: 'ca_qua_trinh' },
+    { name: 'Khối 3', namHoc: '2026 – 2027', apDung: 'ca_qua_trinh' },
+    { name: 'Khối 4', namHoc: '2026 – 2027', apDung: 'ca_qua_trinh' }
   ],
 
   // 3 cột mới (tra theo TÊN HEADER, không fix cứng vị trí cột)
@@ -100,6 +102,7 @@ function hbThemMenuHocBong_(ui) {
   u.createMenu('🎓 Gửi email thông báo học bổng')
     .addItem('1. Sinh nội dung email (chỉ các ô đang trống)', 'hbSinhNoiDungTatCa')
     .addItem('2. Sinh lại nội dung email (ghi đè ô đã có)', 'hbSinhNoiDungGhiDe')
+    .addItem('2b. Chỉ cập nhật câu phạm vi áp dụng học bổng (giữ nguyên sửa tay)', 'hbCapNhatCauApDung')
     .addSeparator()
     .addItem('3. Gửi TEST về ' + HB_CONFIG.EMAIL_TEST + ' (dòng đủ điều kiện đầu tiên)', 'hbGuiThuEmailHocBong')
     .addItem('4. Gửi TEST theo SBD cụ thể...', 'hbGuiThuEmailHocBongTheoSBD')
@@ -430,6 +433,7 @@ function hbLayThongTinDong_(row, ctx, cfg) {
   return {
     tenSheet: ctx.tenSheet,
     namHoc: cfg.namHoc || '',
+    apDung: cfg.apDung || 'nam_dau',
     tenPH: lay(ctx.idxPH),
     email: lay(ctx.idxEmail),
     tenHS: lay(ctx.idxHS),
@@ -476,10 +480,7 @@ function hbTaoNoiDungText_(info) {
   dong.push('- Mức học bổng đạt được: ' + info.mucHocBong);
   dong.push('');
 
-  let apDung = 'Mức học bổng ' + info.mucHocBong + ' được áp dụng trên học phí';
-  if (info.namHoc) apDung += ' năm học ' + info.namHoc;
-  apDung += ' khi con chính thức nhập học tại Trường Tiểu học Tân Thời Đại.';
-  dong.push(apDung);
+  dong.push(hbCauApDungHocBong_(info));
   dong.push('');
 
   const soNgay = ('0' + Number(C.SO_NGAY_XAC_NHAN || 3)).slice(-2);
@@ -511,6 +512,89 @@ function hbTaoNoiDungText_(info) {
   dong.push('Email: ' + C.REPLY_TO);
 
   return dong.join('\n');
+}
+
+/**
+ * CÂU PHẠM VI ÁP DỤNG HỌC BỔNG – khác nhau giữa 2 nhóm:
+ *   - HS 2021 (apDung = 'nam_dau'): áp dụng học phí NĂM HỌC ĐẦU TIÊN.
+ *   - Khối 1-4 (apDung = 'ca_qua_trinh'): áp dụng học phí SUỐT QUÁ TRÌNH học tại trường.
+ * Luôn bắt đầu bằng "Mức học bổng ..." + chứa "được áp dụng trên học phí" để
+ * hbCapNhatCauApDung() nhận diện và thay đúng 1 câu này trong nội dung đã sinh.
+ */
+function hbCauApDungHocBong_(info) {
+  const mo = 'Mức học bổng ' + info.mucHocBong + ' được áp dụng trên học phí';
+
+  if (info.apDung === 'ca_qua_trinh') {
+    let cau = mo + ' trong suốt quá trình con theo học tại Trường Tiểu học Tân Thời Đại';
+    if (info.namHoc) cau += ', tính từ năm học ' + info.namHoc;
+    return cau + '.';
+  }
+
+  let cau = mo;
+  if (info.namHoc) cau += ' năm học ' + info.namHoc;
+  return cau + ' khi con chính thức nhập học tại Trường Tiểu học Tân Thời Đại.';
+}
+
+/**
+ * CẬP NHẬT TẠI CHỖ câu phạm vi áp dụng học bổng cho nội dung ĐÃ SINH,
+ * GIỮ NGUYÊN mọi chỉnh sửa tay khác trong ô "Nội dung email học bổng".
+ * Chỉ thay đúng dòng bắt đầu bằng "Mức học bổng" và có "được áp dụng trên học phí".
+ * Bỏ qua các dòng đã "Đã gửi".
+ */
+function hbCapNhatCauApDung() {
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(10000)) return;
+
+  try {
+    const ss = SpreadsheetApp.openById(HB_CONFIG.SPREADSHEET_ID);
+    let suaOk = 0, khongThay = 0, daGui = 0, giuNguyen = 0;
+
+    HB_CONFIG.SHEETS.forEach(function (cfg) {
+      const sheet = ss.getSheetByName(cfg.name);
+      if (!sheet) return;
+      const ctx = hbDocSheet_(sheet, cfg.name);
+      if (!ctx) return;
+
+      for (let i = 0; i < ctx.data.length; i++) {
+        const row = ctx.data[i];
+        const rowIndex = HB_CONFIG.HEADER_ROW + 1 + i;
+        const info = hbLayThongTinDong_(row, ctx, cfg);
+        if (!info.noiDung) continue;
+        if (info.trangThai === HB_CONFIG.TT_DA_GUI) { daGui++; continue; }
+
+        const cauMoi = hbCauApDungHocBong_(info);
+        const dong = info.noiDung.split('\n');
+        let viTri = -1;
+        for (let k = 0; k < dong.length; k++) {
+          const d = dong[k].trim();
+          if (d.indexOf('Mức học bổng') === 0 && d.indexOf('được áp dụng trên học phí') !== -1) {
+            viTri = k;
+            break;
+          }
+        }
+
+        if (viTri === -1) {
+          console.log(cfg.name + ' dòng ' + rowIndex + ': không tìm thấy câu "Mức học bổng ... được áp dụng trên học phí" → cần sửa tay.');
+          khongThay++;
+          continue;
+        }
+        if (dong[viTri].trim() === cauMoi) { giuNguyen++; continue; }
+
+        dong[viTri] = cauMoi;
+        sheet.getRange(rowIndex, ctx.idxNoiDung + 1).setValue(dong.join('\n'));
+        suaOk++;
+      }
+    });
+
+    if (suaOk > 0) SpreadsheetApp.flush();
+    const msg = 'Cập nhật câu phạm vi áp dụng học bổng: đã sửa ' + suaOk + ' dòng, ' +
+      giuNguyen + ' dòng vốn đã đúng, bỏ qua ' + daGui + ' dòng đã gửi, ' +
+      khongThay + ' dòng không tìm thấy câu cần sửa (xem Log để xử lý tay).';
+    console.log(msg);
+    hbThongBao_(msg);
+  } finally {
+    lock.releaseLock();
+  }
 }
 
 /**
