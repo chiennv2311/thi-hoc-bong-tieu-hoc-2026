@@ -4,7 +4,9 @@
  * NHIỆM VỤ: thông báo mức học bổng + chúc mừng học sinh đã đạt, sau khi điểm &
  * mức học bổng đã được nhà trường chốt trên các sheet khối.
  *
- * QUY TRÌNH (3 cột mới trên mỗi sheet khối):
+ * QUY TRÌNH (4 cột trên mỗi sheet khối — cột nào chưa có script tự thêm vào cuối bảng):
+ *   0) "Link PDF thông báo học bổng"    → script sinh phiếu PDF (ảnh nền A4 + con dấu & chữ ký
+ *                                          BGH dùng chung với phiếu kết quả thi) rồi điền link.
  *   1) "Nội dung email học bổng"        → script sinh sẵn nội dung TEXT THUẦN,
  *                                          người phụ trách đọc/sửa trực tiếp tại ô này.
  *   2) "Gửi email học bổng"             → cổng kiểm duyệt của người (dropdown 3 giá trị
@@ -45,6 +47,7 @@ const HB_CONFIG = {
 
   // 3 cột mới (tra theo TÊN HEADER, không fix cứng vị trí cột)
   COL_NOI_DUNG: 'Nội dung email học bổng',
+  COL_LINK_PDF: 'Link PDF thông báo học bổng',
   COL_TRANG_THAI: 'Gửi email học bổng',
   COL_THOI_GIAN: 'Thời gian gửi email học bổng',
 
@@ -65,14 +68,23 @@ const HB_CONFIG = {
   // Email nhận bản gửi TEST (đổi 1 dòng này nếu muốn test về hộp thư khác)
   EMAIL_TEST: 'chiennv@tanthoidai.edu.vn',
 
-  // HẠN XÁC NHẬN & ĐÓNG PHÍ GIỮ CHỖ: tính theo số ngày KỂ TỪ NGÀY GỬI EMAIL.
-  // Trong ô "Nội dung email học bổng" sẽ là token HB_CONFIG.TOKEN_HAN; token này chỉ
-  // được thay bằng ngày thật ĐÚNG LÚC GỬI, nên nội dung sinh trước vài ngày vẫn chuẩn.
-  SO_NGAY_XAC_NHAN: 3,
+  // HẠN XÁC NHẬN NHẬP HỌC & ĐÓNG PHÍ GIỮ CHỖ – mốc CỐ ĐỊNH, áp dụng cho mọi học sinh đạt học bổng.
+  // Đổi kỳ sau: sửa đúng 1 dòng này (dùng cho cả nội dung email và phiếu PDF).
+  HAN_XAC_NHAN: '17h00 ngày 08/12/2026',
+  // Token cũ trong các ô đã sinh trước đây; khi gửi vẫn được thay bằng HAN_XAC_NHAN ở trên.
   TOKEN_HAN: '{{HAN_XAC_NHAN}}',
 
   // Mức phí giữ chỗ nêu trong email. Để '' thì email không nêu số tiền.
   PHI_GIU_CHO: '',
+
+  // ----- PHIẾU PDF THÔNG BÁO HỌC BỔNG -----
+  // Dùng chung ảnh nền A4, cụm con dấu + chữ ký BGH và engine render với phiếu kết quả thi
+  // (khai báo trong CONFIG2 ở file guiPhieuPDF.js). Các giá trị dưới đây chỉ là PHƯƠNG ÁN DỰ PHÒNG
+  // khi không đọc được CONFIG2 — xem hbCauHinhPdf_().
+  PDF_FOLDER_ID: '1d8sYCKcmgkV77egsmOux8tFRAxcfyrTX',
+  PDF_BG_IMAGE_FILE_ID: '1pZztTiYHmKhkv4CfdR5kur0yDw4ViR0B',
+  PDF_STAMP_FILE_ID: '1XVr_Yy8lyG1Qz1DjZSCa1AVSTiSefW_T',
+  MAX_PDF_PER_RUN: 30, // an toàn thời gian chạy: số phiếu PDF tối đa mỗi lượt
 
   HOTLINE: '036.467.5599',
   HOTLINE_TEL: '0364675599',
@@ -102,7 +114,9 @@ function hbThemMenuHocBong_(ui) {
   u.createMenu('🎓 Gửi email thông báo học bổng')
     .addItem('1. Sinh nội dung email (chỉ các ô đang trống)', 'hbSinhNoiDungTatCa')
     .addItem('2. Sinh lại nội dung email (ghi đè ô đã có)', 'hbSinhNoiDungGhiDe')
-    .addItem('2b. Chỉ cập nhật câu phạm vi áp dụng học bổng (giữ nguyên sửa tay)', 'hbCapNhatCauApDung')
+    .addItem('2b. Cập nhật câu phạm vi áp dụng + hạn giữ chỗ (giữ nguyên sửa tay)', 'hbCapNhatCauChuan')
+    .addSeparator()
+    .addItem('2c. Sinh phiếu PDF thông báo học bổng (ô chưa có link)', 'hbSinhPdfTatCa')
     .addSeparator()
     .addItem('3. Gửi TEST về ' + HB_CONFIG.EMAIL_TEST + ' (dòng đủ điều kiện đầu tiên)', 'hbGuiThuEmailHocBong')
     .addItem('4. Gửi TEST theo SBD cụ thể...', 'hbGuiThuEmailHocBongTheoSBD')
@@ -192,6 +206,204 @@ function hbSinhNoiDungChoSheet_(sheet, cfg, ghiDe) {
 }
 
 
+// ====================== BƯỚC 1b: SINH PHIẾU PDF THÔNG BÁO HỌC BỔNG ======================
+
+/**
+ * Lấy cấu hình phiếu PDF. Ưu tiên dùng CHUNG với phiếu kết quả thi (CONFIG2 trong
+ * file guiPhieuPDF.js) để ảnh nền / con dấu / engine render luôn đồng bộ; nếu vì lý do
+ * nào đó không đọc được CONFIG2 thì quay về các ID dự phòng trong HB_CONFIG.
+ */
+function hbCauHinhPdf_() {
+  let c2 = null;
+  try { c2 = (typeof CONFIG2 !== 'undefined') ? CONFIG2 : null; } catch (e) { c2 = null; }
+  return {
+    folderId: (c2 && c2.PDF_FOLDER_ID) || HB_CONFIG.PDF_FOLDER_ID,
+    bgId: (c2 && c2.BG_IMAGE_FILE_ID) || HB_CONFIG.PDF_BG_IMAGE_FILE_ID,
+    stampId: (c2 && c2.STAMP_FILE_ID) || HB_CONFIG.PDF_STAMP_FILE_ID
+  };
+}
+
+/** Sinh phiếu PDF thông báo học bổng cho mọi dòng đủ điều kiện mà cột link PDF đang trống */
+function hbSinhPdfTatCa() {
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(10000)) return;
+
+  try {
+    const ss = SpreadsheetApp.openById(HB_CONFIG.SPREADSHEET_ID);
+    let tongSinh = 0;
+    let tongLoi = 0;
+
+    for (let i = 0; i < HB_CONFIG.SHEETS.length; i++) {
+      if (tongSinh >= HB_CONFIG.MAX_PDF_PER_RUN) break;
+      const cfg = HB_CONFIG.SHEETS[i];
+      const sheet = ss.getSheetByName(cfg.name);
+      if (!sheet) continue;
+
+      const ctx = hbDocSheet_(sheet, cfg.name);
+      if (!ctx) continue;
+
+      for (let r = 0; r < ctx.data.length; r++) {
+        if (tongSinh >= HB_CONFIG.MAX_PDF_PER_RUN) break;
+
+        const rowIndex = HB_CONFIG.HEADER_ROW + 1 + r;
+        const info = hbLayThongTinDong_(ctx.data[r], ctx, cfg);
+        if (!info.tenHS) continue;
+        if (info.linkPdf) continue;                       // đã có phiếu
+        if (!hbLaKetQuaDat_(info.ketQua)) continue;       // chưa đạt
+        if (!info.mucHocBong) continue;                   // chưa có mức học bổng
+
+        try {
+          hbTaoPdfChoDong_(sheet, ctx, rowIndex, info);
+          tongSinh++;
+          SpreadsheetApp.flush();
+        } catch (e) {
+          console.error('Lỗi sinh PDF học bổng dòng ' + rowIndex + ' (' + cfg.name + '): ' + e);
+          tongLoi++;
+        }
+      }
+    }
+
+    const msg = 'Đã sinh ' + tongSinh + ' phiếu PDF thông báo học bổng' +
+      (tongLoi ? ', ' + tongLoi + ' dòng lỗi (xem Log).' : '.');
+    console.log(msg);
+    hbThongBao_(msg);
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/** Render + lưu Drive + ghi link vào cột "Link PDF thông báo học bổng". Trả về URL file. */
+function hbTaoPdfChoDong_(sheet, ctx, rowIndex, info) {
+  const url = hbTaoFilePdf_(info);
+  if (ctx.idxLinkPdf > -1) sheet.getRange(rowIndex, ctx.idxLinkPdf + 1).setValue(url);
+  return url;
+}
+
+/** Render HTML -> PDF -> lưu Drive (chia sẻ ai có link cũng xem được). Trả về URL. */
+function hbTaoFilePdf_(info) {
+  const cauHinh = hbCauHinhPdf_();
+
+  // Dùng lại đúng helper của phiếu kết quả thi (file guiPhieuPDF.js) để PDF đồng bộ 100%
+  const bgUri = getImageDataUri_(cauHinh.bgId, 'bg');
+  const stampUri = getImageDataUri_(cauHinh.stampId, 'stamp');
+
+  const html = hbTaoHtmlPhieuHocBong_(info, bgUri, stampUri);
+  const tenFile = hbTenFilePdf_(info);
+  const blob = renderHtmlToPdfBlob_(html, tenFile);
+
+  const folder = DriveApp.getFolderById(cauHinh.folderId);
+  const file = folder.createFile(blob);
+  file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+  return file.getUrl();
+}
+
+function hbTenFilePdf_(info) {
+  function safe(x) { return String(x === null || x === undefined ? '' : x).replace(/[\\\/:*?"<>|]/g, '').trim(); }
+  const sbd = safe(info.sbd) || 'NA';
+  const ten = safe(info.tenHS).toUpperCase() || 'HocSinh';
+  return sbd + '_' + ten + '_ThongBaoHocBong.pdf';
+}
+
+/**
+ * HTML phiếu THÔNG BÁO HỌC BỔNG – dùng CÙNG khung trang với phiếu đánh giá năng lực
+ * (ảnh nền A4, vùng chừa header/footer, cụm chữ ký + con dấu BGH), chỉ khác phần ruột.
+ */
+function hbTaoHtmlPhieuHocBong_(info, bgUri, stampUri) {
+  const C = HB_CONFIG;
+  const ngayKy = (typeof formatNgayKyDai_ === 'function')
+    ? formatNgayKyDai_(new Date())
+    : 'Hà Nội, ngày ' + Utilities.formatDate(new Date(), 'Asia/Ho_Chi_Minh', "dd 'tháng' MM 'năm' yyyy");
+
+  const subTitle = info.apDung === 'ca_qua_trinh'
+    ? 'Học bổng TTD Scholarship – Dành cho học sinh Lớp 1 đến Lớp 4'
+    : 'Học bổng TTD Scholarship – Dành cho học sinh Mẫu giáo lớn vào Lớp 1';
+
+  const dongTT = function (nhan, giaTri) {
+    if (!String(giaTri || '').trim()) return '';
+    return '<tr><td width="38%"><span class="info-label">' + hbEsc_(nhan) + ':</span></td>' +
+      '<td><span class="info-val">' + hbEsc_(giaTri) + '</span></td></tr>';
+  };
+
+  const apDungText = info.apDung === 'ca_qua_trinh'
+    ? 'Học bổng được áp dụng trên học phí trong suốt quá trình con theo học tại Trường Tiểu học Tân Thời Đại' +
+      (info.namHoc ? ', tính từ năm học ' + info.namHoc + '.' : '.')
+    : 'Học bổng được áp dụng trên học phí' + (info.namHoc ? ' năm học ' + info.namHoc : '') +
+      ' khi con chính thức nhập học tại Trường Tiểu học Tân Thời Đại.';
+
+  return (
+    '<!DOCTYPE html><html lang="vi"><head><meta charset="UTF-8">' +
+    '<link href="https://fonts.googleapis.com/css2?family=Open+Sans:ital,wght@0,400;0,600;0,700;0,800;1,400&display=swap" rel="stylesheet">' +
+    '<style>' +
+      '@page { size: A4 portrait; margin: 0; }' +
+      '* { box-sizing: border-box; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }' +
+      'html, body { margin: 0; padding: 0; width: 210mm; font-family: "Open Sans", Arial, sans-serif; color: #1a202c; font-size: 11pt; line-height: 1.6; }' +
+      '.page-bg { position: fixed; top: 0; left: 0; width: 210mm; height: 297mm; z-index: -1; }' +
+      '.page-bg img { width: 210mm; height: 297mm; object-fit: cover; display: block; }' +
+      '.layout-table { width: 100%; border-collapse: collapse; }' +
+      '.header-spacer { height: 38mm; }' +
+      '.footer-spacer { height: 28mm; }' +
+      '.content-cell { padding: 0 15mm; vertical-align: top; }' +
+      '.doc-title { text-align: center; color: #1D2088; font-size: 17pt; font-weight: 800; letter-spacing: 0.3px; margin: 0 0 3px 0; text-transform: uppercase; }' +
+      '.doc-subtitle { text-align: center; color: #E60012; font-size: 10pt; font-weight: 700; margin: 0 0 12px 0; }' +
+      '.intro { text-align: justify; margin: 0 0 10px 0; }' +
+      '.info-box { background: rgba(240, 244, 255, 0.85); border: 1.5px solid #1D2088; border-radius: 8px; padding: 8px 14px; margin-bottom: 12px; }' +
+      '.info-table { width: 100%; border-collapse: collapse; }' +
+      '.info-table td { padding: 4px 6px; font-size: 10.5pt; vertical-align: top; }' +
+      '.info-label { color: #1D2088; font-weight: 700; white-space: nowrap; }' +
+      '.info-val { color: #111827; font-weight: 600; }' +
+      '.hb-box { background: rgba(255, 255, 255, 0.92); border: 2px solid #1D2088; border-radius: 10px; padding: 12px 14px; text-align: center; margin-bottom: 12px; }' +
+      '.hb-label { color: #1D2088; font-size: 10.5pt; font-weight: 800; letter-spacing: 1px; margin-bottom: 2px; }' +
+      '.hb-value { color: #E60012; font-size: 26pt; font-weight: 800; line-height: 1.1; }' +
+      '.hb-note { color: #1a202c; font-size: 10pt; margin-top: 6px; text-align: justify; }' +
+      '.deadline { background: rgba(255, 244, 229, 0.92); border-left: 4px solid #E60012; border-radius: 6px; padding: 9px 13px; margin-bottom: 12px; text-align: justify; font-size: 10.5pt; }' +
+      '.deadline strong { color: #E60012; }' +
+      '.congrats { text-align: center; font-style: italic; font-size: 10.5pt; color: #1D2088; margin: 0 0 14px 0; padding: 0 6mm; }' +
+      '.sign-wrap { display: flex; justify-content: flex-end; padding-right: 4mm; }' +
+      '.sign-box { text-align: center; width: 68mm; }' +
+      '.sign-date { font-style: italic; font-size: 9.5pt; color: #1a202c; margin-bottom: 0; position: relative; z-index: 2; }' +
+      '.sign-img { width: 58mm; height: auto; display: block; margin: -12mm auto 0 auto; position: relative; z-index: 1; }' +
+    '</style></head><body>' +
+      '<div class="page-bg"><img src="' + bgUri + '" alt=""></div>' +
+      '<table class="layout-table">' +
+        '<thead><tr><td><div class="header-spacer"></div></td></tr></thead>' +
+        '<tfoot><tr><td><div class="footer-spacer"></div></td></tr></tfoot>' +
+        '<tbody><tr><td class="content-cell">' +
+          '<h1 class="doc-title">THÔNG BÁO HỌC BỔNG</h1>' +
+          '<div class="doc-subtitle">' + hbEsc_(subTitle) + '</div>' +
+
+          '<p class="intro">Căn cứ kết quả bài đánh giá năng lực đầu vào, Trường Tiểu học Tân Thời Đại trân trọng thông báo mức học bổng dành cho học sinh:</p>' +
+
+          '<div class="info-box"><table class="info-table">' +
+            dongTT('HỌ VÀ TÊN HỌC SINH', String(info.tenHS || '').toUpperCase()) +
+            dongTT('NĂM SINH', info.namSinh) +
+            dongTT('KHỐI LỚP', info.khoiLabel) +
+            dongTT('SỐ BÁO DANH', info.sbd) +
+            dongTT('KẾT QUẢ ĐÁNH GIÁ', info.ketQua) +
+          '</table></div>' +
+
+          '<div class="hb-box">' +
+            '<div class="hb-label">MỨC HỌC BỔNG ĐƯỢC NHẬN</div>' +
+            '<div class="hb-value">' + hbEsc_(info.mucHocBong) + '</div>' +
+            '<div class="hb-note">' + hbEsc_(apDungText) + '</div>' +
+          '</div>' +
+
+          '<div class="deadline">Để giữ suất học bổng, Quý Phụ huynh vui lòng xác nhận nhập học và hoàn thành phí giữ chỗ' +
+            (C.PHI_GIU_CHO ? ' (' + hbEsc_(C.PHI_GIU_CHO) + ')' : '') +
+            ' trước <strong>' + hbEsc_(C.HAN_XAC_NHAN) + '</strong>. Quá thời hạn trên, nhà trường sẽ xét lại để trao cơ hội học bổng cho học sinh khác.</div>' +
+
+          '<p class="congrats">Chúc mừng con ' + hbEsc_(info.tenHS) + ' và gia đình! Trường Tiểu học Tân Thời Đại rất mong chờ được đồng hành cùng con trên hành trình học tập phía trước.</p>' +
+
+          '<div class="sign-wrap"><div class="sign-box">' +
+            '<div class="sign-date">' + hbEsc_(ngayKy) + '</div>' +
+            '<img class="sign-img" src="' + stampUri + '" alt="Ban Giám Hiệu">' +
+          '</div></div>' +
+        '</td></tr></tbody>' +
+      '</table>' +
+    '</body></html>'
+  );
+}
+
+
 // ====================== BƯỚC 2: GỬI THẬT ======================
 
 /**
@@ -272,6 +484,22 @@ function hbGuiChoMotSheet_(sheet, cfg, apiKey, soLuongToiDa, testOpt, logSheet) 
       continue;
     }
 
+    // Phiếu PDF thông báo học bổng: gửi thật thì tự sinh nếu còn thiếu; gửi test thì phải có sẵn
+    if (!info.linkPdf) {
+      if (laTest) {
+        console.log(cfg.name + ' dòng ' + rowIndex + ': chưa có phiếu PDF học bổng → chạy menu "2c. Sinh phiếu PDF thông báo học bổng" trước khi gửi test.');
+        continue;
+      }
+      try {
+        info.linkPdf = hbTaoPdfChoDong_(sheet, ctx, rowIndex, info);
+        SpreadsheetApp.flush();
+      } catch (ePdf) {
+        console.error('Không sinh được phiếu PDF học bổng dòng ' + rowIndex + ' (' + cfg.name + '): ' + ePdf);
+        hbGhiChuLoi_(sheet, ctx, rowIndex, 'Chưa gửi được: lỗi sinh phiếu PDF học bổng — ' + ePdf);
+        continue; // không gửi email thiếu phiếu PDF
+      }
+    }
+
     if (!laTest && !hbLaEmailHopLe_(info.email)) {
       console.error(cfg.name + ' dòng ' + rowIndex + ': email không hợp lệ ("' + info.email + '").');
       hbGhiChuLoi_(sheet, ctx, rowIndex, 'Email phụ huynh trống hoặc không hợp lệ: "' + info.email + '".');
@@ -282,7 +510,7 @@ function hbGuiChoMotSheet_(sheet, cfg, apiKey, soLuongToiDa, testOpt, logSheet) 
       const nguoiNhan = laTest ? HB_CONFIG.EMAIL_TEST : info.email;
       const tieuDe = (laTest ? '[TEST] ' : '') + hbTaoTieuDe_(info);
 
-      // Hạn giữ chỗ = NGÀY GỬI + SO_NGAY_XAC_NHAN, thay vào token ngay lúc gửi
+      // Nội dung cũ còn token hạn thì thay bằng mốc cố định ngay lúc gửi
       const infoGui = hbThayHanXacNhan_(info);
 
       hbGuiQuaSendGrid_(apiKey, {
@@ -290,7 +518,7 @@ function hbGuiChoMotSheet_(sheet, cfg, apiKey, soLuongToiDa, testOpt, logSheet) 
         toName: info.tenPH,
         cc: laTest ? '' : HB_CONFIG.CC_EMAIL,
         subject: tieuDe,
-        text: infoGui.noiDung,
+        text: hbThemLinkPdfVaoText_(infoGui.noiDung, infoGui.linkPdf),
         html: hbTaoNoiDungHtml_(infoGui)
       });
 
@@ -391,6 +619,7 @@ function hbDocSheet_(sheet, tenSheet) {
   }
 
   const idxNoiDung = hbDamBaoCot_(sheet, headers, HB_CONFIG.COL_NOI_DUNG);
+  const idxLinkPdf = hbDamBaoCot_(sheet, headers, HB_CONFIG.COL_LINK_PDF);
   const idxTrangThai = hbDamBaoCot_(sheet, headers, HB_CONFIG.COL_TRANG_THAI);
   const idxThoiGian = hbDamBaoCot_(sheet, headers, HB_CONFIG.COL_THOI_GIAN);
 
@@ -411,6 +640,7 @@ function hbDocSheet_(sheet, tenSheet) {
     idxMucHocBong: hbLayChiSoCotTheoTen_(headers, 'Mức học bổng'),
     idxKhoi: hbLayChiSoCotKhoi_(headers),
     idxNoiDung: idxNoiDung,
+    idxLinkPdf: idxLinkPdf,
     idxTrangThai: idxTrangThai,
     idxThoiGian: idxThoiGian
   };
@@ -443,6 +673,7 @@ function hbLayThongTinDong_(row, ctx, cfg) {
     mucHocBong: hbChuanHoaMucHocBong_(lay(ctx.idxMucHocBong)),
     khoiLabel: hbNhanKhoiLop_(ctx.tenSheet, lay(ctx.idxKhoi)),
     noiDung: lay(ctx.idxNoiDung),
+    linkPdf: lay(ctx.idxLinkPdf),
     trangThai: lay(ctx.idxTrangThai)
   };
 }
@@ -483,12 +714,7 @@ function hbTaoNoiDungText_(info) {
   dong.push(hbCauApDungHocBong_(info));
   dong.push('');
 
-  const soNgay = ('0' + Number(C.SO_NGAY_XAC_NHAN || 3)).slice(-2);
-  let giuCho = 'Để giữ suất học bổng cho con, Quý Phụ huynh vui lòng xác nhận nhập học và hoàn thành phí giữ chỗ';
-  if (C.PHI_GIU_CHO) giuCho += ' (' + C.PHI_GIU_CHO + ')';
-  giuCho += ' trong vòng ' + soNgay + ' ngày kể từ ngày nhận được email này, chậm nhất là ngày ' +
-    C.TOKEN_HAN + '.';
-  dong.push(giuCho);
+  dong.push(hbCauHanGiuCho_());
   dong.push('');
 
   dong.push('Quá thời hạn trên, nhà trường rất tiếc chưa thể tiếp tục bảo lưu suất học bổng của con để dành cơ hội cho các học sinh khác.');
@@ -536,12 +762,32 @@ function hbCauApDungHocBong_(info) {
 }
 
 /**
- * CẬP NHẬT TẠI CHỖ câu phạm vi áp dụng học bổng cho nội dung ĐÃ SINH,
+ * CÂU HẠN XÁC NHẬN & ĐÓNG PHÍ GIỮ CHỖ – mốc cố định HB_CONFIG.HAN_XAC_NHAN.
+ * Luôn chứa "phí giữ chỗ" + "trước <mốc>" để hbCapNhatCauChuan() nhận diện và thay đúng dòng này.
+ */
+function hbCauHanGiuCho_() {
+  const C = HB_CONFIG;
+  let cau = 'Để giữ suất học bổng cho con, Quý Phụ huynh vui lòng xác nhận nhập học và hoàn thành phí giữ chỗ';
+  if (C.PHI_GIU_CHO) cau += ' (' + C.PHI_GIU_CHO + ')';
+  return cau + ' trước ' + C.HAN_XAC_NHAN + '.';
+}
+
+/** Dòng nội dung có phải là câu hạn giữ chỗ không? (chấp nhận cả các bản đã sửa tay) */
+function hbLaDongHanGiuCho_(d) {
+  const t = String(d || '').trim();
+  if (t.indexOf('giữ chỗ') === -1) return false;
+  return /chậm nhất|trong vòng|trước\s+\d{1,2}\s*h|trước ngày/i.test(t) ||
+    t.indexOf(HB_CONFIG.TOKEN_HAN) !== -1;
+}
+
+/**
+ * CẬP NHẬT TẠI CHỖ 2 câu chuẩn trong nội dung ĐÃ SINH:
+ *   - câu phạm vi áp dụng học bổng (theo từng khối)
+ *   - câu hạn xác nhận & đóng phí giữ chỗ (mốc cố định)
  * GIỮ NGUYÊN mọi chỉnh sửa tay khác trong ô "Nội dung email học bổng".
- * Chỉ thay đúng dòng bắt đầu bằng "Mức học bổng" và có "được áp dụng trên học phí".
  * Bỏ qua các dòng đã "Đã gửi".
  */
-function hbCapNhatCauApDung() {
+function hbCapNhatCauChuan() {
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(10000)) return;
 
@@ -562,34 +808,44 @@ function hbCapNhatCauApDung() {
         if (!info.noiDung) continue;
         if (info.trangThai === HB_CONFIG.TT_DA_GUI) { daGui++; continue; }
 
-        const cauMoi = hbCauApDungHocBong_(info);
+        const cauApDung = hbCauApDungHocBong_(info);
+        const cauHan = hbCauHanGiuCho_();
         const dong = info.noiDung.split('\n');
-        let viTri = -1;
+        let doi = false;
+        let thayApDung = false;
+        let thayHan = false;
+
         for (let k = 0; k < dong.length; k++) {
           const d = dong[k].trim();
-          if (d.indexOf('Mức học bổng') === 0 && d.indexOf('được áp dụng trên học phí') !== -1) {
-            viTri = k;
-            break;
+
+          if (!thayApDung && d.indexOf('Mức học bổng') === 0 && d.indexOf('được áp dụng trên học phí') !== -1) {
+            thayApDung = true;
+            if (d !== cauApDung) { dong[k] = cauApDung; doi = true; }
+            continue;
+          }
+          if (!thayHan && hbLaDongHanGiuCho_(d)) {
+            thayHan = true;
+            if (d !== cauHan) { dong[k] = cauHan; doi = true; }
           }
         }
 
-        if (viTri === -1) {
-          console.log(cfg.name + ' dòng ' + rowIndex + ': không tìm thấy câu "Mức học bổng ... được áp dụng trên học phí" → cần sửa tay.');
+        if (!thayApDung || !thayHan) {
+          console.log(cfg.name + ' dòng ' + rowIndex + ': không tìm thấy ' +
+            (!thayApDung ? 'câu phạm vi áp dụng' : '') + (!thayApDung && !thayHan ? ' và ' : '') +
+            (!thayHan ? 'câu hạn giữ chỗ' : '') + ' → cần kiểm tra tay.');
           khongThay++;
-          continue;
         }
-        if (dong[viTri].trim() === cauMoi) { giuNguyen++; continue; }
+        if (!doi) { if (thayApDung && thayHan) giuNguyen++; continue; }
 
-        dong[viTri] = cauMoi;
         sheet.getRange(rowIndex, ctx.idxNoiDung + 1).setValue(dong.join('\n'));
         suaOk++;
       }
     });
 
     if (suaOk > 0) SpreadsheetApp.flush();
-    const msg = 'Cập nhật câu phạm vi áp dụng học bổng: đã sửa ' + suaOk + ' dòng, ' +
+    const msg = 'Cập nhật câu chuẩn (phạm vi áp dụng + hạn giữ chỗ): đã sửa ' + suaOk + ' dòng, ' +
       giuNguyen + ' dòng vốn đã đúng, bỏ qua ' + daGui + ' dòng đã gửi, ' +
-      khongThay + ' dòng không tìm thấy câu cần sửa (xem Log để xử lý tay).';
+      khongThay + ' dòng thiếu câu cần sửa (xem Log để xử lý tay).';
     console.log(msg);
     hbThongBao_(msg);
   } finally {
@@ -608,7 +864,19 @@ function hbTaoNoiDungHtml_(info) {
 
   // Cắt bỏ phần chân trang dạng text (từ dòng "---" trở xuống) vì đã có footer HTML
   const than = String(info.noiDung || '').split(/\n-{3,}\s*\n/)[0];
-  const thanHtml = hbTextSangHtml_(than, font);
+
+  // Chèn nút PDF ngay TRƯỚC lời kết ("Trân trọng,") cho đúng mạch thư
+  const viTriKy = than.search(/\n\s*Trân trọng/);
+  const phanTren = viTriKy > -1 ? than.slice(0, viTriKy) : than;
+  const phanDuoi = viTriKy > -1 ? than.slice(viTriKy) : '';
+
+  // Nút xem phiếu PDF thông báo học bổng (ẩn nếu dòng đó chưa có link)
+  const nutPdf = info.linkPdf
+    ? '<table border="0" cellspacing="0" cellpadding="0" align="center" style="margin: 8px auto 24px auto;"><tr>' +
+        '<td align="center" style="background-color: ' + C.RED + '; border-radius: 6px;">' +
+        '<a href="' + hbEsc_(info.linkPdf) + '" target="_blank" rel="noopener" style="display: inline-block; padding: 14px 32px; font-family: Arial, Helvetica, sans-serif; font-size: 16px; font-weight: bold; color: #ffffff; text-decoration: none;">Xem thông báo học bổng (PDF)</a>' +
+        '</td></tr></table>'
+    : '';
 
   return '' +
   '<table width="100%" border="0" cellspacing="0" cellpadding="0" style="background-color: #f4f6f9; padding: 32px 0;">' +
@@ -621,7 +889,9 @@ function hbTaoNoiDungHtml_(info) {
 
       '<tr><td style="' + font + ' padding: 32px 32px 8px 32px; color: #2d3748;">' +
         '<p style="margin: 0 0 20px 0; text-align: center;"><strong style="font-size: 19px; color: ' + C.BLUE + ';">THÔNG BÁO MỨC HỌC BỔNG TTD SCHOLARSHIP</strong></p>' +
-        thanHtml +
+        hbTextSangHtml_(phanTren, font) +
+        nutPdf +
+        hbTextSangHtml_(phanDuoi, font) +
       '</td></tr>' +
 
       '<tr><td align="center" style="background-color: ' + C.BLUE + '; padding: 20px 32px; font-family: Arial, Helvetica, sans-serif; font-size: 14px; line-height: 1.8; color: #cbd5e0;">' +
@@ -882,13 +1152,15 @@ function hbLayChiSoCotKhoi_(headers) {
 /** Bôi đậm mốc hạn giữ chỗ trong bản HTML (áp dụng SAU khi đã escape) */
 function hbNhanManhHan_(html) {
   return String(html)
-    .replace(/(trong vòng\s+\d+\s+ngày)/gi, '<strong>$1</strong>')
+    .replace(/(trước\s+\d{1,2}\s*h\s*\d{0,2}\s+ngày\s+\d{1,2}\/\d{1,2}\/\d{4})/gi,
+      '<strong style="color: ' + HB_CONFIG.RED + ';">$1</strong>')
     .replace(/(chậm nhất là ngày\s+\d{1,2}\/\d{1,2}\/\d{4})/gi,
-      '<strong style="color: ' + HB_CONFIG.RED + ';">$1</strong>');
+      '<strong style="color: ' + HB_CONFIG.RED + ';">$1</strong>')
+    .replace(/(trong vòng\s+\d+\s+ngày)/gi, '<strong>$1</strong>');
 }
 
 /**
- * Thay token hạn xác nhận trong nội dung email bằng ngày thật = NGÀY GỬI + SO_NGAY_XAC_NHAN.
+ * Thay token hạn xác nhận (nếu nội dung cũ còn token) bằng mốc cố định HB_CONFIG.HAN_XAC_NHAN.
  * Trả về bản sao của info (không sửa dữ liệu gốc trên sheet).
  */
 function hbThayHanXacNhan_(info) {
@@ -898,18 +1170,35 @@ function hbThayHanXacNhan_(info) {
   return ban;
 }
 
+/**
+ * Chèn link phiếu PDF vào BẢN TEXT của email (bản HTML đã có nút riêng).
+ * Chèn ngay trước dòng phân cách chân trang "---"; nếu không có thì nối vào cuối.
+ */
+function hbThemLinkPdfVaoText_(text, linkPdf) {
+  const url = String(linkPdf || '').trim();
+  if (!url) return String(text || '');
+
+  const them = ['Xem thông báo học bổng (bản PDF có chữ ký và dấu của nhà trường):', url, ''];
+  const dong = String(text || '').split('\n');
+
+  // Ưu tiên chèn ngay trước lời kết "Trân trọng,", sau đó mới đến dòng phân cách "---"
+  for (let i = 0; i < dong.length; i++) {
+    if (/^Trân trọng/i.test(dong[i].trim())) {
+      return dong.slice(0, i).concat(them, dong.slice(i)).join('\n');
+    }
+  }
+  for (let j = 0; j < dong.length; j++) {
+    if (/^-{3,}\s*$/.test(dong[j].trim())) {
+      return dong.slice(0, j).concat(them, dong.slice(j)).join('\n');
+    }
+  }
+  return dong.concat([''], them).join('\n');
+}
+
 function hbThayTokenHan_(text) {
   const token = HB_CONFIG.TOKEN_HAN;
   if (!token || text.indexOf(token) === -1) return text;
-  return text.split(token).join(hbNgayHanXacNhan_());
-}
-
-/** Ngày hạn xác nhận & đóng phí giữ chỗ: hôm nay + SO_NGAY_XAC_NHAN (dd/MM/yyyy) */
-function hbNgayHanXacNhan_() {
-  const soNgay = Number(HB_CONFIG.SO_NGAY_XAC_NHAN || 3);
-  const d = new Date();
-  d.setDate(d.getDate() + soNgay);
-  return Utilities.formatDate(d, 'Asia/Ho_Chi_Minh', 'dd/MM/yyyy');
+  return text.split(token).join(HB_CONFIG.HAN_XAC_NHAN);
 }
 
 function hbGioVN_() {
