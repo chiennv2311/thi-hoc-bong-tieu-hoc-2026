@@ -129,6 +129,90 @@ function hbThemMenuHocBong_(ui) {
 }
 
 
+/**
+ * ============================================================================
+ * CHẨN ĐOÁN & CÀI MENU KHI MENU KHÔNG HIỆN TRÊN GOOGLE SHEET
+ * ----------------------------------------------------------------------------
+ * Menu chỉ được tạo lúc MỞ file Sheet (hàm onOpen), và hàm onOpen "thường" (simple
+ * trigger) CHỈ tự chạy khi project Apps Script được GẮN TRONG chính file Sheet đó
+ * (tạo từ Sheet > Tiện ích mở rộng > Apps Script).
+ *
+ * Nếu project này là script độc lập, hoặc gắn trong một file Sheet KHÁC, thì menu sẽ
+ * không bao giờ hiện trên file Master. Khi đó chạy 1 lần hbCaiMenuChoSheet() ở dưới.
+ * ============================================================================
+ */
+
+/** CHẠY TRƯỚC: xem script có gắn trong file Sheet nào không + đang có trigger gì */
+function hbKiemTraLienKet() {
+  let ten = '(không có – đây là script ĐỘC LẬP, onOpen thường sẽ KHÔNG tự chạy)';
+  let id = '';
+  try {
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    if (ss) { ten = ss.getName(); id = ss.getId(); }
+  } catch (e) { /* script độc lập */ }
+
+  const dung = (id && id === HB_CONFIG.SPREADSHEET_ID);
+  console.log('File Sheet mà script đang GẮN VÀO: ' + ten + (id ? ' (' + id + ')' : ''));
+  console.log('File Sheet cần hiện menu (HB_CONFIG.SPREADSHEET_ID): ' + HB_CONFIG.SPREADSHEET_ID);
+  console.log(dung
+    ? '=> Khớp. Chỉ cần mở lại (F5) file Sheet là menu hiện.'
+    : '=> KHÔNG khớp. Hãy chạy 1 lần hàm hbCaiMenuChoSheet() rồi F5 lại file Sheet.');
+
+  const tr = ScriptApp.getProjectTriggers()
+    .map(function (t) { return t.getHandlerFunction() + ' / ' + t.getEventType(); });
+  console.log('Trigger hiện có: ' + (tr.length ? tr.join(' | ') : '(chưa có)'));
+  return dung;
+}
+
+/**
+ * CHẠY 1 LẦN từ trình soạn thảo Apps Script.
+ * Tạo trigger "Khi mở tài liệu" gắn thẳng vào file Sheet theo ID → menu sẽ hiện kể cả
+ * khi project này không gắn trong file Sheet đó. Sau khi chạy: mở lại (F5) file Sheet.
+ */
+function hbCaiMenuChoSheet() {
+  const ss = SpreadsheetApp.openById(HB_CONFIG.SPREADSHEET_ID);
+  hbXoaMenuTrigger_();
+  ScriptApp.newTrigger('hbOnOpenCaiDat').forSpreadsheet(ss).onOpen().create();
+
+  const msg = 'Đã cài trigger mở file cho "' + ss.getName() + '". Mở lại (F5) file Sheet để thấy menu.';
+  console.log(msg);
+  hbThongBao_(msg);
+}
+
+/** Gỡ trigger menu (dùng khi menu bị hiện trùng 2 lần) */
+function hbXoaMenuTrigger() {
+  hbXoaMenuTrigger_();
+  const msg = 'Đã gỡ trigger tạo menu. F5 lại file Sheet để cập nhật.';
+  console.log(msg);
+  hbThongBao_(msg);
+}
+
+function hbXoaMenuTrigger_() {
+  ScriptApp.getProjectTriggers().forEach(function (t) {
+    if (t.getHandlerFunction() === 'hbOnOpenCaiDat') ScriptApp.deleteTrigger(t);
+  });
+}
+
+/** Handler của trigger "khi mở tài liệu" – KHÔNG gọi trực tiếp */
+function hbOnOpenCaiDat(e) {
+  let ui = null;
+  try {
+    ui = (e && e.source && e.source.getUi) ? e.source.getUi() : SpreadsheetApp.getUi();
+  } catch (err) {
+    ui = null;
+  }
+  if (!ui) return;
+
+  // Dựng lại đầy đủ các menu của project (chấm thi AI + học bổng)
+  try {
+    if (typeof onOpen === 'function') { onOpen(); return; }
+  } catch (err) {
+    console.error('Không chạy được onOpen(): ' + err);
+  }
+  try { hbThemMenuHocBong_(ui); } catch (err) { console.error('Không gắn được menu học bổng: ' + err); }
+}
+
+
 // ====================== BƯỚC 1: SINH NỘI DUNG EMAIL (TEXT THUẦN) ======================
 
 /** Sinh nội dung cho các dòng đủ điều kiện mà ô "Nội dung email học bổng" đang TRỐNG */
