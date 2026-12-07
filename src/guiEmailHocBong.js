@@ -63,8 +63,14 @@ const HB_CONFIG = {
   // Email nhận bản gửi TEST (đổi 1 dòng này nếu muốn test về hộp thư khác)
   EMAIL_TEST: 'chiennv@tanthoidai.edu.vn',
 
-  // Hạn xác nhận ghi danh để giữ học bổng. Để '' thì email tự ẩn đoạn này.
-  HAN_XAC_NHAN: '',
+  // HẠN XÁC NHẬN & ĐÓNG PHÍ GIỮ CHỖ: tính theo số ngày KỂ TỪ NGÀY GỬI EMAIL.
+  // Trong ô "Nội dung email học bổng" sẽ là token HB_CONFIG.TOKEN_HAN; token này chỉ
+  // được thay bằng ngày thật ĐÚNG LÚC GỬI, nên nội dung sinh trước vài ngày vẫn chuẩn.
+  SO_NGAY_XAC_NHAN: 3,
+  TOKEN_HAN: '{{HAN_XAC_NHAN}}',
+
+  // Mức phí giữ chỗ nêu trong email. Để '' thì email không nêu số tiền.
+  PHI_GIU_CHO: '',
 
   HOTLINE: '036.467.5599',
   HOTLINE_TEL: '0364675599',
@@ -273,13 +279,16 @@ function hbGuiChoMotSheet_(sheet, cfg, apiKey, soLuongToiDa, testOpt, logSheet) 
       const nguoiNhan = laTest ? HB_CONFIG.EMAIL_TEST : info.email;
       const tieuDe = (laTest ? '[TEST] ' : '') + hbTaoTieuDe_(info);
 
+      // Hạn giữ chỗ = NGÀY GỬI + SO_NGAY_XAC_NHAN, thay vào token ngay lúc gửi
+      const infoGui = hbThayHanXacNhan_(info);
+
       hbGuiQuaSendGrid_(apiKey, {
         to: nguoiNhan,
         toName: info.tenPH,
         cc: laTest ? '' : HB_CONFIG.CC_EMAIL,
         subject: tieuDe,
-        text: info.noiDung,
-        html: hbTaoNoiDungHtml_(info)
+        text: infoGui.noiDung,
+        html: hbTaoNoiDungHtml_(infoGui)
       });
 
       if (!laTest) {
@@ -473,12 +482,19 @@ function hbTaoNoiDungText_(info) {
   dong.push(apDung);
   dong.push('');
 
-  let moiGhiDanh = 'Để hoàn tất thủ tục ghi danh và nhận học bổng cho con, Quý Phụ huynh vui lòng liên hệ nhà trường qua Hotline/Zalo ' +
-    C.HOTLINE + ' hoặc email ' + C.REPLY_TO;
-  moiGhiDanh += C.HAN_XAC_NHAN
-    ? ' trước ngày ' + C.HAN_XAC_NHAN + '.'
-    : ' để được hướng dẫn chi tiết.';
-  dong.push(moiGhiDanh);
+  const soNgay = ('0' + Number(C.SO_NGAY_XAC_NHAN || 3)).slice(-2);
+  let giuCho = 'Để giữ suất học bổng cho con, Quý Phụ huynh vui lòng xác nhận nhập học và hoàn thành phí giữ chỗ';
+  if (C.PHI_GIU_CHO) giuCho += ' (' + C.PHI_GIU_CHO + ')';
+  giuCho += ' trong vòng ' + soNgay + ' ngày kể từ ngày nhận được email này, chậm nhất là ngày ' +
+    C.TOKEN_HAN + '.';
+  dong.push(giuCho);
+  dong.push('');
+
+  dong.push('Quá thời hạn trên, nhà trường rất tiếc chưa thể tiếp tục bảo lưu suất học bổng của con để dành cơ hội cho các học sinh khác.');
+  dong.push('');
+
+  dong.push('Để được hướng dẫn chi tiết về thủ tục ghi danh và hình thức đóng phí giữ chỗ, Quý Phụ huynh vui lòng liên hệ nhà trường qua Hotline/Zalo ' +
+    C.HOTLINE + ' hoặc email ' + C.REPLY_TO + '.');
   dong.push('');
 
   dong.push('Một lần nữa, nhà trường xin chúc mừng con ' + tenHS +
@@ -583,7 +599,7 @@ function hbTextSangHtml_(text, font) {
         out.push('<p style="' + font + ' margin: 0 0 8px 0;"><strong style="color: ' + HB_CONFIG.BLUE + ';">' + hbEsc_(d) + '</strong></p>');
         return;
       }
-      buffer.push(hbEsc_(d));
+      buffer.push(hbNhanManhHan_(hbEsc_(d)));
     });
 
     xaItems();
@@ -777,6 +793,39 @@ function hbLayChiSoCotKhoi_(headers) {
     if (String(headers[i]).trim().indexOf('Khối') === 0) return i;
   }
   return -1;
+}
+
+/** Bôi đậm mốc hạn giữ chỗ trong bản HTML (áp dụng SAU khi đã escape) */
+function hbNhanManhHan_(html) {
+  return String(html)
+    .replace(/(trong vòng\s+\d+\s+ngày)/gi, '<strong>$1</strong>')
+    .replace(/(chậm nhất là ngày\s+\d{1,2}\/\d{1,2}\/\d{4})/gi,
+      '<strong style="color: ' + HB_CONFIG.RED + ';">$1</strong>');
+}
+
+/**
+ * Thay token hạn xác nhận trong nội dung email bằng ngày thật = NGÀY GỬI + SO_NGAY_XAC_NHAN.
+ * Trả về bản sao của info (không sửa dữ liệu gốc trên sheet).
+ */
+function hbThayHanXacNhan_(info) {
+  const ban = {};
+  Object.keys(info).forEach(function (k) { ban[k] = info[k]; });
+  ban.noiDung = hbThayTokenHan_(String(info.noiDung || ''));
+  return ban;
+}
+
+function hbThayTokenHan_(text) {
+  const token = HB_CONFIG.TOKEN_HAN;
+  if (!token || text.indexOf(token) === -1) return text;
+  return text.split(token).join(hbNgayHanXacNhan_());
+}
+
+/** Ngày hạn xác nhận & đóng phí giữ chỗ: hôm nay + SO_NGAY_XAC_NHAN (dd/MM/yyyy) */
+function hbNgayHanXacNhan_() {
+  const soNgay = Number(HB_CONFIG.SO_NGAY_XAC_NHAN || 3);
+  const d = new Date();
+  d.setDate(d.getDate() + soNgay);
+  return Utilities.formatDate(d, 'Asia/Ho_Chi_Minh', 'dd/MM/yyyy');
 }
 
 function hbGioVN_() {
