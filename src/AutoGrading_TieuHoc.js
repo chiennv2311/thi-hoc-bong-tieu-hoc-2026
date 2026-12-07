@@ -67,14 +67,23 @@ const GRADING_CONFIG = {
  * (Nếu project đã có hàm onOpen() khác, hãy gộp các dòng addItem vào đó rồi xóa hàm này)
  */
 function onOpen() {
-  SpreadsheetApp.getUi()
-    .createMenu('🤖 Chấm thi AI')
+  const ui = SpreadsheetApp.getUi();
+
+  ui.createMenu('🤖 Chấm thi AI')
     .addItem('1. Nạp Barem PDF -> tab Barem_Text (Chạy 1 lần)', 'extractAllRubricsToSheet')
     .addSeparator()
     .addItem('2. Chấm toàn bộ HS đã "Done" (Tất cả các khối)', 'runAutoGradingAllGrades')
     .addItem('3. Chấm HS đã "Done" (Chỉ tab đang mở)', 'runAutoGradingActiveSheet')
     .addItem('4. Chấm thử 1 SBD cụ thể trên tab đang mở...', 'promptGradeSingleStudent')
     .addToUi();
+
+  // Menu gửi email thông báo mức học bổng (định nghĩa trong file guiEmailHocBong.js).
+  // Bọc try/catch để nếu file đó lỗi thì menu chấm thi ở trên vẫn dùng được bình thường.
+  try {
+    hbThemMenuHocBong_(ui);
+  } catch (e) {
+    Logger.log('Không gắn được menu "Gửi email thông báo học bổng": ' + e);
+  }
 }
 
 /**
