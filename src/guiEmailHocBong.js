@@ -117,6 +117,7 @@ function hbThemMenuHocBong_(ui) {
     .addItem('2b. Cập nhật câu phạm vi áp dụng + hạn giữ chỗ (giữ nguyên sửa tay)', 'hbCapNhatCauChuan')
     .addSeparator()
     .addItem('2c. Sinh phiếu PDF thông báo học bổng (ô chưa có link)', 'hbSinhPdfTatCa')
+    .addItem('2d. Sinh THỬ 1 phiếu PDF để kiểm tra (không ghi vào sheet)', 'hbSinhThuPdf1Dong')
     .addSeparator()
     .addItem('3. Gửi TEST về ' + HB_CONFIG.EMAIL_TEST + ' (dòng đủ điều kiện đầu tiên)', 'hbGuiThuEmailHocBong')
     .addItem('4. Gửi TEST theo SBD cụ thể...', 'hbGuiThuEmailHocBongTheoSBD')
@@ -390,6 +391,42 @@ function hbSinhPdfTatCa() {
   } finally {
     lock.releaseLock();
   }
+}
+
+/**
+ * SINH THỬ 1 PHIẾU PDF (chạy từ trình soạn thảo) – lấy dòng ĐỦ ĐIỀU KIỆN ĐẦU TIÊN,
+ * kể cả dòng đã có link. KHÔNG ghi gì vào sheet; chỉ in URL file ra Nhật ký thực thi
+ * để kiểm tra bố cục, con dấu, chữ ký trước khi sinh hàng loạt.
+ */
+function hbSinhThuPdf1Dong() {
+  const ss = SpreadsheetApp.openById(HB_CONFIG.SPREADSHEET_ID);
+
+  for (let i = 0; i < HB_CONFIG.SHEETS.length; i++) {
+    const cfg = HB_CONFIG.SHEETS[i];
+    const sheet = ss.getSheetByName(cfg.name);
+    if (!sheet) continue;
+    const ctx = hbDocSheet_(sheet, cfg.name);
+    if (!ctx) continue;
+
+    for (let r = 0; r < ctx.data.length; r++) {
+      const info = hbLayThongTinDong_(ctx.data[r], ctx, cfg);
+      if (!info.tenHS) continue;
+      if (!hbLaKetQuaDat_(info.ketQua)) continue;
+      if (!info.mucHocBong) continue;
+
+      const url = hbTaoFilePdf_(info);
+      const msg = 'Đã sinh thử phiếu PDF cho ' + info.tenHS + ' (SBD ' + info.sbd + ', ' +
+        cfg.name + ', học bổng ' + info.mucHocBong + '): ' + url;
+      console.log(msg);
+      hbThongBao_(msg);
+      return url;
+    }
+  }
+
+  const msg = 'Không tìm thấy dòng nào đủ điều kiện (Kết quả "Đạt" + đã có "Mức học bổng").';
+  console.log(msg);
+  hbThongBao_(msg);
+  return '';
 }
 
 /** Render + lưu Drive + ghi link vào cột "Link PDF thông báo học bổng". Trả về URL file. */
