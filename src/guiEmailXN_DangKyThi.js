@@ -34,10 +34,12 @@ const XN_CONFIG = {
   STATUS_ERROR: 'Lỗi gửi email', // phải khớp đúng 1 trong 2 giá trị data validation của cột S
 
   // Thông tin kỳ thi
-  NGAY_THI_NGAN: '05/12',
-  NGAY_THI_DAY_DU: 'Thứ Bảy, ngày 05/12/2026',
+  NGAY_THI_NGAN: '20/12',
+  NGAY_THI_THU: 'Chủ Nhật',
+  NGAY_THI_DAY_DU: 'Chủ Nhật, ngày 20/12/2026',
   GIO_CO_MAT: '8h45',
   GIO_THI: '9h00 – 11h00',
+  HOI_THAO_TEN: 'ĐỒNG HÀNH CÙNG CON CHINH PHỤC BẬC TIỂU HỌC', // tên hội thảo dành cho phụ huynh
   DIA_DIEM: 'Trường Tiểu học Tân Thời Đại – Khu B, KĐT Geleximco Lê Trọng Tấn, xã An Khánh, Hà Nội',
   LINK_BAN_DO: 'https://maps.app.goo.gl/6a3PdgyAbcjpUe6W6',
 
@@ -141,7 +143,7 @@ function guiEmailXacNhanThiHocBong() {
 /** TIÊU ĐỀ – khác với email của CRM */
 function xn_taoTieuDe_(info) {
   const ten = info.tenHS || 'con';
-  return 'Hẹn gặp ' + ten + ' sáng Thứ Bảy ' + XN_CONFIG.NGAY_THI_NGAN +
+  return 'Hẹn gặp ' + ten + ' sáng ' + XN_CONFIG.NGAY_THI_THU + ' ' + XN_CONFIG.NGAY_THI_NGAN +
     ' – Lịch thi học bổng Tiểu học Tân Thời Đại';
 }
 
@@ -190,7 +192,7 @@ function xn_taoNoiDungHtml_(info) {
           dong('Địa điểm', C.DIA_DIEM + '<br><a href="' + C.LINK_BAN_DO + '" target="_blank" style="color: ' + C.BLUE + ';">Xem bản đồ</a>', true) +
         '</table>' +
 
-        '<p style="margin: 0 0 16px 0;">Trong thời gian con làm bài, Quý Phụ huynh có thể tham dự buổi hội thảo giới thiệu chương trình học và chính sách của Nhà trường.</p>' +
+        '<p style="margin: 0 0 16px 0;">Trong thời gian con làm bài, Quý Phụ huynh có thể tham dự hội thảo <strong>' + C.HOI_THAO_TEN + '</strong> giới thiệu chương trình học và chính sách của Nhà trường.</p>' +
         '<p style="margin: 0 0 24px 0;">Nếu cần hỗ trợ, Quý Phụ huynh vui lòng liên hệ hotline <a href="tel:' + C.HOTLINE_TEL + '" style="color: ' + C.BLUE + '; font-weight: bold; text-decoration: none;">' + C.HOTLINE + '</a>.</p>' +
         '<p style="margin: 0 0 4px 0;">Trân trọng,</p>' +
         '<p style="margin: 0 0 24px 0;"><strong>Ban Tuyển sinh</strong><br>Trường Tiểu học Tân Thời Đại</p>' +
@@ -224,7 +226,7 @@ function xn_taoNoiDungText_(info) {
     '- Địa điểm: ' + C.DIA_DIEM,
     '- Bản đồ: ' + C.LINK_BAN_DO,
     '',
-    'Trong thời gian con làm bài, Quý Phụ huynh có thể tham dự buổi hội thảo giới thiệu chương trình học và chính sách của Nhà trường.',
+    'Trong thời gian con làm bài, Quý Phụ huynh có thể tham dự hội thảo "' + C.HOI_THAO_TEN + '" giới thiệu chương trình học và chính sách của Nhà trường.',
     'Nếu cần hỗ trợ, vui lòng liên hệ hotline ' + C.HOTLINE + '.',
     '',
     'Trân trọng,',
