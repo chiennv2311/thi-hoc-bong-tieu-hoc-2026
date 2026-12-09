@@ -1,5 +1,5 @@
 /**
- * NHẮC LỊCH THI HỌC BỔNG – TIỂU HỌC TÂN THỜI ĐẠI (05/12/2026)
+ * NHẮC LỊCH THI HỌC BỔNG – TIỂU HỌC TÂN THỜI ĐẠI (20/12/2026)
  * ------------------------------------------------------------------
  * - File RIÊNG, nhưng CÙNG 1 project Apps Script với:
  *     + XacNhanDangKy.gs       (khai báo: const XN_CONFIG, các hàm xn_...)
@@ -20,7 +20,7 @@
  *   (xem skill/ghi chú "tu-dong-phieu-thi-hoc-bong-tieu-hoc"). Nếu sheet chưa
  *   có 2 cột trạng thái riêng này, script tự thêm cột mới vào cuối bảng.
  * - Chạy thủ công (không gắn trigger 5 phút/lần) vì đây là đợt nhắc lịch 1 lần
- *   cho kỳ thi 05/12/2026. Có thể chạy lại nhiều lần an toàn: dòng nào đã
+ *   cho kỳ thi 20/12/2026. Có thể chạy lại nhiều lần an toàn: dòng nào đã
  *   "Đã gửi nhắc lịch" sẽ tự bỏ qua.
  *
  * Năm sau / kỳ thi khác: chỉ cần sửa khối TBL_CONFIG bên dưới (đổi ngày thi,
@@ -40,9 +40,10 @@ const TBL_CONFIG = {
   STATUS_ERROR: 'Lỗi gửi nhắc lịch',
 
   // Thông tin kỳ thi (đổi ở đây cho kỳ thi khác)
-  NGAY_THI_MAC_DINH: '05/12/2026', // dùng khi ô "Ngày thi" của dòng bị trống/không đọc được
+  NGAY_THI_MAC_DINH: '20/12/2026', // dùng khi ô "Ngày thi" của dòng bị trống/không đọc được
   GIO_CO_MAT: '08h00–09h00',
   GIO_THI: '09h00–11h00',
+  HOI_THAO_TEN: 'ĐỒNG HÀNH CÙNG CON CHINH PHỤC BẬC TIỂU HỌC', // tên hội thảo dành cho phụ huynh (diễn ra song song giờ con thi)
   DIA_DIEM: 'Trường Tiểu học Tân Thời Đại, Khu B, KĐT Geleximco, đường Lê Trọng Tấn, xã An Khánh, Hà Nội',
   LINK_BAN_DO: 'https://maps.app.goo.gl/TGvw44rveQkfnH268',
 
@@ -348,7 +349,7 @@ function tblTaoNoiDungHtml_(info) {
   const lichTrinh =
     '<table width="100%" border="0" cellspacing="0" cellpadding="0" style="background-color: #f8fafc; border: 1px solid #e2e8f0; border-left: 4px solid ' + C.RED + '; margin: 0 0 20px 0;">' +
       dong('<strong>' + tblEsc_(C.GIO_CO_MAT) + '</strong>', 'Học sinh và phụ huynh có mặt để check-in, nhận hướng dẫn và chuẩn bị trước khi vào phòng thi.', false) +
-      dong('<strong>' + tblEsc_(C.GIO_THI) + '</strong>', 'Học sinh tham gia bài thi xét tuyển học bổng; phụ huynh tham dự chương trình Open Day của nhà trường và thăm quan cơ sở mới.', true) +
+      dong('<strong>' + tblEsc_(C.GIO_THI) + '</strong>', 'Học sinh tham gia bài thi xét tuyển học bổng; phụ huynh tham dự hội thảo <strong>' + tblEsc_(C.HOI_THAO_TEN) + '</strong> và thăm quan cơ sở mới.', true) +
     '</table>';
 
   return '' +
@@ -431,7 +432,7 @@ function tblTaoNoiDungText_(info) {
     '',
     'Thời gian: ' + info.ngayThi.dayDu,
     '- ' + C.GIO_CO_MAT + ': có mặt check-in, nhận hướng dẫn và chuẩn bị trước khi vào phòng thi.',
-    '- ' + C.GIO_THI + ': học sinh làm bài thi; phụ huynh tham dự Open Day và thăm quan cơ sở mới.',
+    '- ' + C.GIO_THI + ': học sinh làm bài thi; phụ huynh tham dự hội thảo "' + C.HOI_THAO_TEN + '" và thăm quan cơ sở mới.',
     '',
     'Địa điểm: ' + C.DIA_DIEM,
     'Bản đồ: ' + C.LINK_BAN_DO,
